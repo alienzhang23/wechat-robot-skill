@@ -64,6 +64,7 @@ Get-CimInstance Win32_Process -Filter "name = 'node.exe'" |
 Use the bundled scripts from a writable working directory:
 
 - `scripts/wait-wechat-change-once.js`: blocks until visible OCR text changes, then prints JSON containing `newText`, `currentText`, `bounds`, and `hwnd`.
+- `scripts/watch-wechat-red-dots-once.js`: scans the visible left conversation list for red unread dots, opens the first detected row, then prints the active chat OCR context for the agent.
 - `scripts/open-wechat-chat.js`: opens a visible named chat from the left conversation list or WeChat search.
 - `scripts/send-wechat-reply.js`: sends the exact reply text passed by the agent.
 
@@ -123,6 +124,25 @@ node C:\Users\82441\.codex\skills\wechat-peekaboo-monitor\scripts\wait-wechat-ch
 
 Important: do not blindly click every visible unread item. If the agent cannot identify the sender or context, either skip it or ask the user for target names. This avoids replying to the wrong group, official account, file transfer assistant, or system prompt.
 
+## Red-Dot Workflow
+
+Use this when the user wants to test replying to different people without naming each chat.
+
+```powershell
+$env:WECHAT_HWND = "0x307C8"
+node C:\Users\82441\.codex\skills\wechat-peekaboo-monitor\scripts\watch-wechat-red-dots-once.js
+```
+
+This helper scans the currently visible left conversation list for red unread dots, clicks the first detected row, then returns JSON with:
+
+- `redDot`: detected red-dot coordinates in the captured window image.
+- `clicked`: the row click coordinates.
+- `currentText`: OCR context from the opened chat.
+
+The agent must then inspect `currentText`, infer who/what was opened, decide whether it is appropriate to reply, and send an agent-authored reply with `send-wechat-reply.js`.
+
+Use this conservatively. Red dots can belong to groups, official accounts, system prompts, or irrelevant chats. If the opened context is ambiguous or high-risk, do not reply blindly.
+
 ## Legacy Background Script
 
 `scripts/monitor-wechat-open-chat.js` exists for simple fixed-reply experiments and troubleshooting, but it is **not** the preferred workflow when the user asks the AI to judge replies. Prefer `wait-wechat-change-once.js` plus `send-wechat-reply.js`.
@@ -143,6 +163,7 @@ The helper scripts use these reliability choices:
 - **Garbled Chinese**: Do not pass Chinese directly to PeekabooWin `type --text`; use `send-wechat-reply.js`, which writes UTF-8 and calls `type --text-file`.
 - **Repeated replies**: Make sure only one wait/send loop is active. Stop duplicate `node.exe` processes that reference these scripts.
 - **No new messages detected**: Make sure the target chat is open in the right pane. This workflow does not click unread conversations on the left list.
+- **No red dots detected**: Red-dot mode only scans the currently visible left conversation list. If unread chats are below the fold, scroll or ask the user to make them visible.
 - **Wrong chat opened**: Use exact target names when possible. If `open-wechat-chat.js --search` opens the wrong result, stop and ask the user to open the chat manually.
 - **OCR text is noisy**: Use `currentText`, timestamps, and recent sent messages to infer the human-readable intent. If uncertain, send a neutral clarifying reply rather than overfitting garbled OCR.
 - **Peekaboo returns empty windows**: Run `windows list` again and refresh `WECHAT_HWND`; the WeChat window may have been recreated.
