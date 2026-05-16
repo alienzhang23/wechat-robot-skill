@@ -1,4 +1,4 @@
 interface:
   display_name: "WeChat Peekaboo Monitor"
-  short_description: "Monitor one open WeChat chat and auto-reply via PeekabooWin."
+  short_description: "Monitor one open WeChat chat and auto-reply via Peekaboo."
   default_prompt: "Use $wechat-peekaboo-monitor to monitor my currently open WeChat chat and reply in Chinese."

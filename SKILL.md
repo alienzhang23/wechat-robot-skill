@@ -107,7 +107,44 @@ macOS also requires Screen Recording and Accessibility permissions. Check with:
 peekaboo permissions status
 ```
 
-For macOS monitoring, use the same agent-in-the-loop rule: capture/inspect WeChat, identify the active chat or unread badge, have the agent decide the reply, then type/send via `peekaboo` commands. Do not use Windows-only scripts such as `watch-wechat-red-dots-once.js` directly on macOS unless a macOS adapter has been added.
+For macOS monitoring, use the same agent-in-the-loop rule: capture/inspect WeChat, identify the active chat or unread badge, have the agent decide the reply, then type/send via the macOS adapter scripts below. Do not use Windows-only scripts such as `watch-wechat-red-dots-once.js` directly on macOS.
+
+macOS adapter scripts are now available. They use the macOS Peekaboo CLI plus a small Swift/Vision OCR helper that is compiled into `.wechat-monitor-state/` on first run:
+
+```bash
+# Open a visible chat in the left conversation list.
+node scripts/open-wechat-chat-mac.js "文件传输助手"
+
+# Send one explicit reply to the currently open chat.
+node scripts/send-wechat-reply-mac.js "收到。"
+
+# Wait once for visible active-chat text to change.
+node scripts/wait-wechat-change-once-mac.js
+
+# Watch once for visible unread red-dot badges or active-chat changes.
+node scripts/watch-wechat-red-dots-once-mac.js
+
+# Run an automatic monitor/reply loop. Use --once for a one-message smoke test.
+node scripts/monitor-wechat-open-chat-mac.js --mode active --reply "收到，我稍后回复。"
+```
+
+The macOS scripts default to `npx -y @steipete/peekaboo` when `peekaboo` is not installed globally. To use a local binary, set:
+
+```bash
+export PEEKABOO_CLI="/path/to/peekaboo"
+```
+
+Useful macOS monitor options:
+
+- `--mode active|red-dot|both`: monitor only the current chat, visible unread badges, or both.
+- `--target "chat name"`: open a target that is visible in the left list before monitoring. If it is not visible, open or scroll to it manually first.
+- `--reply "text"`: fixed automatic reply text.
+- `--reply-command "command"`: generate a reply dynamically; the command receives the event JSON on stdin and must print the reply to stdout.
+- `--once`: reply to one detected event and exit.
+- `--dry-run`: detect and log without sending.
+- `WECHAT_SEND_MODE=click`: click the Send button instead of pressing Return if your WeChat preference makes Return insert a newline.
+
+macOS safety note: `--target` is conservative and only opens chats from the current visible left conversation list. Ask the user to manually open the desired chat if it is not visible. Red-dot mode only scans visible rows and may open groups or official accounts, so keep `WECHAT_SKIP_GROUPS` enabled unless the user explicitly wants group replies.
 
 ## Agent-In-The-Loop Workflow
 
@@ -118,7 +155,7 @@ Use the bundled scripts from a writable working directory:
 - `scripts/open-wechat-chat.js`: opens a visible named chat from the left conversation list or WeChat search.
 - `scripts/send-wechat-reply.js`: sends the exact reply text passed by the agent.
 
-These bundled helper scripts are the Windows adapter. On macOS, use `peekaboo see`, `peekaboo click`, and `peekaboo type` directly or add a macOS-specific adapter script that preserves the same agent-in-the-loop contract.
+These bundled helper scripts are the Windows adapter. On macOS, use the `*-mac.js` adapter scripts above; they preserve the same agent-in-the-loop contract with the macOS Peekaboo CLI.
 
 1. Wait for one new message:
 
