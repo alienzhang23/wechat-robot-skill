@@ -55,7 +55,7 @@ try {
   foreach ($comp in $components) {
     $w = $comp.maxX - $comp.minX + 1
     $h = $comp.maxY - $comp.minY + 1
-    if ($comp.area -ge 8 -and $comp.area -le 900 -and $w -ge 4 -and $w -le 36 -and $h -ge 4 -and $h -le 36) {
+    if ($comp.area -ge 8 -and $comp.area -le 420 -and $w -ge 4 -and $w -le 28 -and $h -ge 4 -and $h -le 28) {
       $results += [pscustomobject]@{
         x = [int](($comp.minX + $comp.maxX) / 2)
         y = [int](($comp.minY + $comp.maxY) / 2)
@@ -98,10 +98,45 @@ function sleep(ms) {
 function compactText(text) {
   return String(text || "")
     .replace(/\s+/g, " ")
-    .replace(/[^\u4e00-\u9fa5a-zA-Z0-9？！?，。,.：:、\[\]（）() ]/g, "")
+    .replace(/[^\u4e00-\u9fa5a-zA-Z0-9？！?，。,.：:、\[\]（）()@ ]/g, "")
     .trim();
 }
 
+function looksSkippableContext(text) {
+  const compact = compactText(text);
+  const tight = compact.replace(/\s/g, "");
+  const skipWords = [
+    "\u793e\u7fa4",
+    "\u7fa4\u804a",
+    "\u516c\u4f17\u53f7",
+    "\u6587\u4ef6\u4f20\u8f93\u52a9\u624b",
+    "\u817e\u8baf\u65b0\u95fb",
+    "\u6240\u6709\u4eba"
+  ];
+  return tight.includes("@") || skipWords.some((word) => tight.includes(word));
+}
+
+function activeChatTitle(snapshot) {
+  const bounds = snapshot.bounds || { left: 0, top: 0, width: 900, height: 650 };
+  const lines = (snapshot.ocr && snapshot.ocr.lines) || [];
+  const candidates = lines
+    .filter((line) => {
+      if (!line.center) return false;
+      const x = line.center.x;
+      const y = line.center.y;
+      return x > bounds.left + bounds.width * 0.42 &&
+        x < bounds.left + bounds.width * 0.82 &&
+        y > bounds.top + 35 &&
+        y < bounds.top + 95;
+    })
+    .map((line) => compactText(line.text))
+    .filter(Boolean);
+  return candidates.join(" ");
+}
+
+function looksSkippableSnapshot(snapshot) {
+  return looksSkippableContext(activeChatTitle(snapshot));
+}
 function capture(fileName = "wechat-red-dot-scan.png") {
   runPeekaboo(["window", "state", "--hwnd", hwnd, "--state", "restore"]);
   return runPeekaboo(["window", "capture", "--hwnd", hwnd, "--file-name", fileName], true);
@@ -122,12 +157,43 @@ function clickConversationForDot(bounds, dot) {
   return { rowX, rowY };
 }
 
+function isUnreadBadge(bounds, dot) {
+  // WeChat unread badges sit at the upper-right corner of each conversation avatar.
+  // In the current Windows layout, avatar badges are usually around image x=120-160.
+  // This excludes the left navigation bar notification badge and red pixels inside avatars.
+  const xOk = dot.x >= 122 && dot.x <= 170;
+  const yOk = dot.y > 80 && dot.y < bounds.height - 100;
+  const sizeOk = dot.width >= 7 && dot.width <= 28 && dot.height >= 7 && dot.height <= 28;
+  const roundish = Math.abs(dot.width - dot.height) <= 8;
+  // Badge center should be near the top half of a conversation row. Keep this
+  // broad because WeChat row heights shift with DPI, unread counts, and previews.
+  const rowPhase = dot.y % 80;
+  const rowTopish = rowPhase <= 48 || rowPhase >= 60;
+  return xOk && yOk && sizeOk && roundish && rowTopish;
+}
+
 function outputPayload(snapshotBefore, dot, click, snapshotAfter) {
   const payload = {
     hwnd,
+    mode: "unread-badge",
     redDot: dot,
     clicked: click,
     bounds: snapshotAfter.bounds,
+    snapshotPath: snapshotAfter.path,
+    currentText: compactText((snapshotAfter.ocr && snapshotAfter.ocr.text) || "").slice(-1400),
+    detectedAt: new Date().toISOString()
+  };
+  writeFileSync(outPath, JSON.stringify(payload, null, 2), "utf8");
+  console.log(JSON.stringify(payload, null, 2));
+}
+
+function outputActiveChatPayload(snapshotBefore, snapshotAfter) {
+  const payload = {
+    hwnd,
+    mode: "active-chat-change",
+    bounds: snapshotAfter.bounds,
+    snapshotPath: snapshotAfter.path,
+    previousText: compactText((snapshotBefore.ocr && snapshotBefore.ocr.text) || "").slice(-1000),
     currentText: compactText((snapshotAfter.ocr && snapshotAfter.ocr.text) || "").slice(-1400),
     detectedAt: new Date().toISOString()
   };
@@ -137,16 +203,34 @@ function outputPayload(snapshotBefore, dot, click, snapshotAfter) {
 
 try {
   const started = Date.now();
+  const skippedRows = [];
+  let activeBaseline = capture("wechat-active-baseline.png");
+  let activeBaselineText = (activeBaseline.ocr && activeBaseline.ocr.text) || "";
   while (Date.now() - started < timeoutMs) {
     const before = capture();
-    const dots = redDots(before.path).filter((dot) => dot.y > 80 && dot.y < before.bounds.height - 100);
+    const beforeText = (before.ocr && before.ocr.text) || "";
+    const dots = redDots(before.path).filter((dot) => {
+      if (!isUnreadBadge(before.bounds, dot)) return false;
+      return !skippedRows.some((rowY) => Math.abs((before.bounds.top + dot.y + 28) - rowY) < 42);
+    });
     if (dots.length) {
-      const dot = dots[0];
-      const click = clickConversationForDot(before.bounds, dot);
-      const after = capture("wechat-red-dot-opened.png");
-      outputPayload(before, dot, click, after);
+      for (const dot of dots) {
+        const click = clickConversationForDot(before.bounds, dot);
+        const after = capture("wechat-red-dot-opened.png");
+        if (process.env.WECHAT_SKIP_GROUPS !== "0" && looksSkippableSnapshot(after)) {
+          skippedRows.push(click.rowY);
+          continue;
+        }
+        outputPayload(before, dot, click, after);
+        process.exit(0);
+      }
+    }
+    if (beforeText !== activeBaselineText && !looksSkippableSnapshot(before)) {
+      outputActiveChatPayload(activeBaseline, before);
       process.exit(0);
     }
+    activeBaseline = before;
+    activeBaselineText = beforeText;
     sleep(pollMs);
   }
   console.log(JSON.stringify({ timeout: true, hwnd, waitedMs: timeoutMs }, null, 2));
@@ -155,3 +239,4 @@ try {
   console.error(error.message);
   process.exit(1);
 }
+

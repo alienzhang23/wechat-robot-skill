@@ -64,7 +64,7 @@ Get-CimInstance Win32_Process -Filter "name = 'node.exe'" |
 Use the bundled scripts from a writable working directory:
 
 - `scripts/wait-wechat-change-once.js`: blocks until visible OCR text changes, then prints JSON containing `newText`, `currentText`, `bounds`, and `hwnd`.
-- `scripts/watch-wechat-red-dots-once.js`: scans the visible left conversation list for red unread dots, opens the first detected row, then prints the active chat OCR context for the agent.
+- `scripts/watch-wechat-red-dots-once.js`: watches both the current active chat for visible content changes and the visible left conversation list for red unread dots/numeric badges; when a change is detected, it prints the active chat OCR context for the agent.
 - `scripts/open-wechat-chat.js`: opens a visible named chat from the left conversation list or WeChat search.
 - `scripts/send-wechat-reply.js`: sends the exact reply text passed by the agent.
 
@@ -133,7 +133,14 @@ $env:WECHAT_HWND = "0x307C8"
 node C:\Users\82441\.codex\skills\wechat-peekaboo-monitor\scripts\watch-wechat-red-dots-once.js
 ```
 
-This helper scans the currently visible left conversation list for red unread dots, clicks the first detected row, then returns JSON with:
+This helper watches two channels:
+
+- Current active chat OCR changes. Use this when the target chat is already open and WeChat may not show a left-list unread badge.
+- Visible left conversation list red unread dots or red numeric badges on the upper-right corner of avatars. Use this when another visible chat receives a message.
+
+Unread badges take priority over active-chat screenshot comparison. When a left-list badge is detected, the helper immediately clicks the first detected row and returns JSON with `mode: "unread-badge"`; it does not wait for before/after OCR differences first.
+
+When a left-list badge is detected, it clicks the first detected row, then returns JSON with:
 
 - `redDot`: detected red-dot coordinates in the captured window image.
 - `clicked`: the row click coordinates.
