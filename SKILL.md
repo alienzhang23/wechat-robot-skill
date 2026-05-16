@@ -1,0 +1,148 @@
+---
+name: wechat-peekaboo-monitor
+description: Use when the user wants an AI agent to monitor and reply to one or more visible or named WeChat chats on Windows through PeekabooWin. The agent must read each new message, decide the reply itself, then send it; do not use hard-coded auto-reply rules.
+---
+
+# WeChat Peekaboo Monitor
+
+## Core Rule
+
+This is an **agent-in-the-loop** workflow.
+
+The agent using this skill must:
+
+1. Wait for a visible new message in the currently open WeChat chat.
+2. Read the detected message text and surrounding OCR context.
+3. Decide the reply itself using the current user instruction and any other active skills or context.
+4. Send only that agent-authored reply.
+5. Repeat only while the user wants active monitoring.
+
+Do **not** create a hidden background bot that decides replies with fixed keyword rules. Helper scripts may detect changes and send a provided reply, but the language decision belongs to the agent.
+
+## Scope
+
+Use this skill to operate WeChat chats through PeekabooWin on Windows. The safest mode is a **single currently open chat window**. A multi-chat mode is supported when the user gives specific contact/group names that are visible or searchable in the left conversation list.
+
+This is not a fully reliable all-WeChat auto-replier. It can switch among named chats and send into the active right-side pane, but it does not safely enumerate every unread conversation or distinguish private chats from groups, official accounts, file transfer, or system prompts without agent supervision.
+
+Safety boundaries:
+
+- Ask the user to open the exact chat they want monitored.
+- For multi-chat monitoring, ask for the target contact/group names or use only names clearly visible in the left conversation list.
+- Do not click links, approve friend requests, handle payments, transfer money, share verification codes, or make commitments on the user's behalf.
+- Treat self-harm, violence, medical, legal, money, account, credential, or privacy content as high-risk; use appropriate safety-first replies.
+- Stop stale monitor processes before starting new ones.
+- Keep replies short enough for chat unless the user asks otherwise.
+
+## Requirements
+
+- Windows desktop session with WeChat visible.
+- Node.js available as `node`.
+- PeekabooWin repository available locally, usually `D:\software\peekaboo`.
+- PeekabooWin CLI usable at `bin\peekaboo-win.js`.
+
+## One-Time Setup
+
+Confirm PeekabooWin can see WeChat:
+
+```powershell
+node D:\software\peekaboo\bin\peekaboo-win.js windows list
+```
+
+Find the WeChat window and copy its `hwnd`, for example `0x307C8`.
+
+Stop stale helper processes:
+
+```powershell
+Get-CimInstance Win32_Process -Filter "name = 'node.exe'" |
+  Where-Object { $_.CommandLine -like '*wait-wechat-change-once.js*' -or $_.CommandLine -like '*monitor-wechat-open-chat.js*' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+```
+
+## Agent-In-The-Loop Workflow
+
+Use the bundled scripts from a writable working directory:
+
+- `scripts/wait-wechat-change-once.js`: blocks until visible OCR text changes, then prints JSON containing `newText`, `currentText`, `bounds`, and `hwnd`.
+- `scripts/open-wechat-chat.js`: opens a visible named chat from the left conversation list or WeChat search.
+- `scripts/send-wechat-reply.js`: sends the exact reply text passed by the agent.
+
+1. Wait for one new message:
+
+```powershell
+$env:WECHAT_HWND = "0x307C8"
+node C:\Users\82441\.codex\skills\wechat-peekaboo-monitor\scripts\wait-wechat-change-once.js
+```
+
+2. Read the JSON output. Use `newText` as the likely new message and `currentText` as context. OCR can be noisy; infer carefully and mention uncertainty only to the user, not in the WeChat reply unless useful.
+
+3. The agent decides the reply. Apply the current user instruction and active skills. Do not use canned keyword rules from this skill.
+
+4. Send the reply:
+
+```powershell
+$env:WECHAT_HWND = "0x307C8"
+node C:\Users\82441\.codex\skills\wechat-peekaboo-monitor\scripts\send-wechat-reply.js "reply text here"
+```
+
+5. Repeat from step 1 while monitoring is requested.
+
+## Multi-Chat Workflow
+
+Use this only when the user wants replies for more than the currently open chat.
+
+Preferred input: a finite target list such as `["Alice", "Project Group", "Bob"]`.
+
+1. Confirm WeChat `hwnd` and set it:
+
+```powershell
+$env:WECHAT_HWND = "0x307C8"
+```
+
+2. For each target chat, open it by visible name:
+
+```powershell
+node C:\Users\82441\.codex\skills\wechat-peekaboo-monitor\scripts\open-wechat-chat.js "Alice"
+```
+
+If the chat is not visible, the helper can use WeChat search:
+
+```powershell
+node C:\Users\82441\.codex\skills\wechat-peekaboo-monitor\scripts\open-wechat-chat.js "Alice" --search
+```
+
+3. After opening that chat, use the normal agent-in-the-loop workflow:
+
+```powershell
+node C:\Users\82441\.codex\skills\wechat-peekaboo-monitor\scripts\wait-wechat-change-once.js
+```
+
+4. The agent reads `newText` and `currentText`, decides the reply, then sends it with `send-wechat-reply.js`.
+
+5. Move to the next target chat and repeat.
+
+Important: do not blindly click every visible unread item. If the agent cannot identify the sender or context, either skip it or ask the user for target names. This avoids replying to the wrong group, official account, file transfer assistant, or system prompt.
+
+## Legacy Background Script
+
+`scripts/monitor-wechat-open-chat.js` exists for simple fixed-reply experiments and troubleshooting, but it is **not** the preferred workflow when the user asks the AI to judge replies. Prefer `wait-wechat-change-once.js` plus `send-wechat-reply.js`.
+
+## Implementation Notes
+
+The helper scripts use these reliability choices:
+
+- Capture the WeChat window by `hwnd` and compare OCR text against a baseline.
+- Output new visible text to the agent instead of deciding the response.
+- Open named chats only when instructed; a name click can be ambiguous if multiple visible rows match.
+- Write reply text to a UTF-8 file and use PeekabooWin `type --text-file` to avoid command-line encoding corruption.
+- Compute input and Send button coordinates from the current WeChat window bounds instead of fixed screen coordinates.
+
+## Troubleshooting
+
+- **Detected but no message sent**: Check whether WeChat window size changed. The send script prints click coordinates; verify they are inside the current window.
+- **Garbled Chinese**: Do not pass Chinese directly to PeekabooWin `type --text`; use `send-wechat-reply.js`, which writes UTF-8 and calls `type --text-file`.
+- **Repeated replies**: Make sure only one wait/send loop is active. Stop duplicate `node.exe` processes that reference these scripts.
+- **No new messages detected**: Make sure the target chat is open in the right pane. This workflow does not click unread conversations on the left list.
+- **Wrong chat opened**: Use exact target names when possible. If `open-wechat-chat.js --search` opens the wrong result, stop and ask the user to open the chat manually.
+- **OCR text is noisy**: Use `currentText`, timestamps, and recent sent messages to infer the human-readable intent. If uncertain, send a neutral clarifying reply rather than overfitting garbled OCR.
+- **Peekaboo returns empty windows**: Run `windows list` again and refresh `WECHAT_HWND`; the WeChat window may have been recreated.
