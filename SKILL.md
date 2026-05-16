@@ -1,9 +1,27 @@
 ---
 name: wechat-peekaboo-monitor
-description: Use when the user wants an AI agent to monitor and reply to one or more visible or named WeChat chats on Windows through PeekabooWin. The agent must read each new message, decide the reply itself, then send it; do not use hard-coded auto-reply rules.
+description: Use when the user wants an AI agent to monitor and reply to one or more visible or named WeChat chats on Windows or macOS through Peekaboo automation. The agent must detect the OS, prepare the right Peekaboo dependency, read each new message, decide the reply itself, then send it; do not use hard-coded auto-reply rules.
 ---
 
 # WeChat Peekaboo Monitor
+
+## Platform Bootstrap
+
+Start every new machine/session by detecting the OS and preparing the matching Peekaboo dependency:
+
+```powershell
+node C:\Users\82441\.codex\skills\wechat-peekaboo-monitor\scripts\setup-peekaboo.js
+```
+
+The setup helper returns JSON:
+
+- Windows: clones or reuses `https://github.com/FelixKruger/PeekabooWin` and points to `bin\peekaboo-win.js`.
+- macOS: clones or reuses `https://github.com/openclaw/Peekaboo` and checks whether the `peekaboo` CLI is on `PATH`.
+
+Platform rule:
+
+- On Windows, use the bundled Windows helper scripts in this skill.
+- On macOS, use the macOS `peekaboo` CLI/MCP workflow. The Windows helper scripts are not directly portable because PeekabooWin and Peekaboo use different command surfaces and snapshot formats.
 
 ## Core Rule
 
@@ -21,7 +39,7 @@ Do **not** create a hidden background bot that decides replies with fixed keywor
 
 ## Scope
 
-Use this skill to operate WeChat chats through PeekabooWin on Windows. The safest mode is a **single currently open chat window**. A multi-chat mode is supported when the user gives specific contact/group names that are visible or searchable in the left conversation list.
+Use this skill to operate WeChat chats through Peekaboo automation. The safest mode is a **single currently open chat window**. A multi-chat mode is supported when the user gives specific contact/group names that are visible or searchable in the left conversation list.
 
 This is not a fully reliable all-WeChat auto-replier. It can switch among named chats and send into the active right-side pane, but it does not safely enumerate every unread conversation or distinguish private chats from groups, official accounts, file transfer, or system prompts without agent supervision.
 
@@ -36,12 +54,21 @@ Safety boundaries:
 
 ## Requirements
 
-- Windows desktop session with WeChat visible.
+- Windows or macOS desktop session with WeChat visible.
 - Node.js available as `node`.
-- PeekabooWin repository available locally, usually `D:\software\peekaboo`.
-- PeekabooWin CLI usable at `bin\peekaboo-win.js`.
+- Git available for dependency setup.
+- Windows: PeekabooWin repository available locally, usually `D:\software\peekaboo`, with CLI at `bin\peekaboo-win.js`.
+- macOS: Peekaboo repository available locally, and preferably `peekaboo` CLI installed on `PATH`.
 
 ## One-Time Setup
+
+Run platform bootstrap first:
+
+```powershell
+node C:\Users\82441\.codex\skills\wechat-peekaboo-monitor\scripts\setup-peekaboo.js
+```
+
+### Windows
 
 Confirm PeekabooWin can see WeChat:
 
@@ -59,6 +86,29 @@ Get-CimInstance Win32_Process -Filter "name = 'node.exe'" |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 ```
 
+### macOS
+
+Confirm Peekaboo can see WeChat:
+
+```bash
+peekaboo list apps
+peekaboo see --app WeChat --json
+```
+
+If `peekaboo` is missing after bootstrap, install it with Homebrew or build the cloned repo:
+
+```bash
+brew install steipete/tap/peekaboo
+```
+
+macOS also requires Screen Recording and Accessibility permissions. Check with:
+
+```bash
+peekaboo permissions status
+```
+
+For macOS monitoring, use the same agent-in-the-loop rule: capture/inspect WeChat, identify the active chat or unread badge, have the agent decide the reply, then type/send via `peekaboo` commands. Do not use Windows-only scripts such as `watch-wechat-red-dots-once.js` directly on macOS unless a macOS adapter has been added.
+
 ## Agent-In-The-Loop Workflow
 
 Use the bundled scripts from a writable working directory:
@@ -67,6 +117,8 @@ Use the bundled scripts from a writable working directory:
 - `scripts/watch-wechat-red-dots-once.js`: watches both the current active chat for visible content changes and the visible left conversation list for red unread dots/numeric badges; when a change is detected, it prints the active chat OCR context for the agent.
 - `scripts/open-wechat-chat.js`: opens a visible named chat from the left conversation list or WeChat search.
 - `scripts/send-wechat-reply.js`: sends the exact reply text passed by the agent.
+
+These bundled helper scripts are the Windows adapter. On macOS, use `peekaboo see`, `peekaboo click`, and `peekaboo type` directly or add a macOS-specific adapter script that preserves the same agent-in-the-loop contract.
 
 1. Wait for one new message:
 
